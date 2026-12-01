@@ -1,0 +1,16 @@
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/v6/*"
+  to = "/.netlify/functions/v6/:splat"
+  status = 200
+
+[functions."weekly-payroll"]
+  schedule = "0 8 * * 1"
