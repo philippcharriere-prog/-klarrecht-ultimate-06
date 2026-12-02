@@ -2933,7 +2933,44 @@ export const handler = async event => {
         }
       }
 
-      const seq = await q`
+            const seq = await q`
+        SELECT nextval('kr62_invoice_seq') AS number
+      `;
+
+      const invoiceNumber =
+        'RE-' +
+        new Date().getUTCFullYear() +
+        '-' +
+        String(seq[0].number).padStart(6, '0');
+
+      const rows = await q`
+        INSERT INTO kr62_invoices (
+          invoice_number,
+          case_id,
+          client_id,
+          amount,
+          description,
+          due_at,
+          created_by
+        )
+        VALUES (
+          ${invoiceNumber},
+          ${caseId},
+          ${clientId},
+          ${amount},
+          ${description},
+          ${dueAt},
+          ${me.id}
+        )
+        RETURNING *
+      `;
+
+      return response(201, {
+        ok: true,
+        invoice: rows[0],
+        invoice_number: invoiceNumber
+      });
+    }
          // ========================================
     // KLARRECHT ULTIMATE 6.2
     // TEIL 6: SICHERHEIT & ABSCHLUSS
