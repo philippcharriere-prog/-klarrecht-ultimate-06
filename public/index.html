@@ -830,4 +830,651 @@ async function page(p){
         }
 
         e.querySelector('#confirmhour').onclick=()=>
-        
+          act('clock/confirm',{},()=>page(p));
+
+        e.querySelector('#clockout').onclick=()=>
+          act('clock/out',{},()=>page(p));
+
+      }else{
+        e.querySelector('#clockin').onclick=()=>
+          act('clock/in',{},()=>page(p));
+      }
+    }
+
+    else if(p==='Arbeitszeiten'){
+      const d=await api('clock/team');
+      e.innerHTML='<h2>Arbeitszeiten der Mitarbeiter</h2>'+
+      table(d.shifts,['username','started_at','ended_at','hours']);
+    }
+
+    else if(p==='Credit-Verwaltung'){
+      const d=await api('wallet/admin');
+
+      e.innerHTML='<h2>Credit-Verwaltung</h2>'+
+      '<h3>Credits hinzufügen</h3>'+
+      makeForm('grant61',[
+        ['user_id','Benutzer-ID'],
+        ['amount','Credits','number'],
+        ['reason','Grund']
+      ])+
+      '<h3>Credits abziehen</h3>'+
+      makeForm('deduct61',[
+        ['user_id','Benutzer-ID'],
+        ['amount','Abzuziehende Credits','number'],
+        ['reason','Grund']
+      ])+
+      table(d.users,['username','role','balance','id'])+
+      table(d.entries,['owner_key','delta','reason','created_at']);
+    }
+
+    else if(p==='Mandanten'){
+      const d=await api('clients');
+
+      e.innerHTML='<h2>Mandantenverwaltung</h2>'+
+      makeForm('newclient',[
+        ['name','Mandantenname'],
+        ['notes','Fallakte / Notizen','textarea']
+      ])+
+      d.clients.map(c=>
+        `<div class="card">
+          <form data-client="${esc(c.id)}">
+            <label>Name
+              <input name="name" value="${esc(c.name)}" required>
+            </label>
+            <label>Fallakte / Notizen
+              <textarea name="notes">${esc(c.notes)}</textarea>
+            </label>
+            <label>
+              <input type="checkbox" name="active" style="width:auto"
+              ${c.active?'checked':''}> Aktiv
+            </label>
+            <button>Speichern</button>
+          </form>
+          <button data-files="${esc(c.id)}">Dokumente öffnen</button>
+          <div id="files-${esc(c.id)}"></div>
+        </div>`
+      ).join('');
+
+      e.querySelectorAll('[data-client]').forEach(f=>{
+        f.onsubmit=ev=>{
+          ev.preventDefault();
+          act(
+            'clients/'+f.dataset.client,
+            {...form(f),active:f.elements.active.checked},
+            ()=>page(p),'PATCH'
+          );
+        };
+      });
+
+      e.querySelectorAll('[data-files]').forEach(b=>{
+        b.onclick=()=>clientFiles(b.dataset.files);
+      });
+    }
+
+    // GERICHTSTERMINE
+
+    else if(p==='Gerichtstermine'){
+      const d=await api62('hearings');
+
+      e.innerHTML='<h2>Gerichtstermine</h2>'+
+      makeForm('hearing62',[
+        ['title','Bezeichnung'],
+        ['case_id','Akten-ID (optional)'],
+        ['judge_name','Richter'],
+        ['location','Gericht / Ort'],
+        ['starts_at','Termin','datetime-local']
+      ])+
+      table(d.hearings,[
+        'id','title','client_name','judge_name','location','starts_at'
+      ]);
+    }
+
+    // DOKUMENTE
+
+    else if(p==='Dokumente'){
+      const d=await api62('documents');
+
+      e.innerHTML='<h2>Dokumentenverwaltung</h2>'+
+      makeForm('document62',[
+        ['case_id','Akten-ID (optional)'],
+        ['title','Dokumenttitel'],
+        ['document_type','Dokumenttyp','select',[
+          'Anklage','Verteidigung','Aktennotiz',
+          'Antrag','Vertrag','Sonstiges'
+        ]],
+        ['content','Dokumentinhalt','textarea']
+      ])+
+      '<h3>Vorladung erstellen</h3>'+
+      makeForm('summons62',[
+        ['case_id','Akten-ID'],
+        ['hearing_id','Gerichtstermin-ID'],
+        ['recipient','Empfänger']
+      ])+
+      table(d.documents,[
+        'id','title','document_type','case_id','created_at'
+      ])+
+      '<h3>Dokument öffnen</h3>'+
+      makeForm('opendoc62',[
+        ['document_id','Dokument-ID']
+      ])+
+      '<pre id="doccontent" style="white-space:pre-wrap"></pre>';
+    }
+
+    // URTEILE
+
+    else if(p==='Urteile'){
+      const d=await api62('verdicts');
+
+      e.innerHTML='<h2>Gerichtsurteile</h2>'+
+      makeForm('verdict62',[
+        ['case_id','Akten-ID'],
+        ['hearing_id','Termin-ID (optional)'],
+        ['verdict','Urteil','textarea'],
+        ['reasoning','Begründung','textarea']
+      ])+
+      table(d.verdicts,[
+        'client_name','verdict','reasoning','decided_at'
+      ]);
+    }
+
+    // AUFGABEN
+
+    else if(p==='Aufgaben'){
+      const d=await api62('tasks');
+
+      e.innerHTML='<h2>Aufgabenverwaltung</h2>'+
+      makeForm('task62',[
+        ['title','Aufgabe'],
+        ['description','Beschreibung','textarea'],
+        ['assigned_to','Mitarbeiter-ID'],
+        ['due_at','Frist','datetime-local'],
+        ['priority','Priorität','select',[
+          'Niedrig','Normal','Hoch','Dringend'
+        ]]
+      ],{assigned_to:me.id,priority:'Normal'})+
+      d.tasks.map(t=>
+        `<div class="card">
+          <h3>${esc(t.title)}</h3>
+          <p>${esc(t.description)}</p>
+          <p>Mitarbeiter: ${esc(t.assigned_name)}</p>
+          <p>Priorität: ${esc(t.priority)}</p>
+          <p>Frist: ${esc(t.due_at)}</p>
+          <select data-task="${esc(t.id)}">
+            ${['Offen','In Bearbeitung','Erledigt'].map(s=>
+              `<option ${s===t.status?'selected':''}>${s}</option>`
+            ).join('')}
+          </select>
+          <button data-task-save="${esc(t.id)}">Status speichern</button>
+        </div>`
+      ).join('');
+
+      e.querySelectorAll('[data-task-save]').forEach(b=>{
+        b.onclick=()=>act(
+          'tasks/'+b.dataset.taskSave,
+          {status:e.querySelector(`[data-task="${b.dataset.taskSave}"]`).value},
+          ()=>page(p),'PATCH',true
+        );
+      });
+    }
+
+    // DIENSTPLAN
+
+    else if(p==='Dienstplan'){
+      const d=await api62('roster');
+
+      e.innerHTML='<h2>Dienstplan</h2>'+
+      (isManagement()?makeForm('roster62',[
+        ['user_id','Mitarbeiter-ID'],
+        ['starts_at','Dienstbeginn','datetime-local'],
+        ['ends_at','Dienstende','datetime-local'],
+        ['notes','Notizen','textarea']
+      ]):'')+
+      table(d.roster,[
+        'username','starts_at','ends_at','notes'
+      ]);
+    }
+
+    // ABWESENHEITEN
+
+    else if(p==='Abwesenheiten'){
+      const d=await api62('absences');
+
+      e.innerHTML='<h2>Urlaub und Abwesenheiten</h2>'+
+      makeForm('absence62',[
+        ['absence_type','Art','select',[
+          'Urlaub','Krankheit','Sonstiges'
+        ]],
+        ['starts_on','Von','date'],
+        ['ends_on','Bis','date'],
+        ['reason','Begründung','textarea']
+      ])+
+      d.absences.map(a=>
+        `<div class="card">
+          <strong>${esc(a.username)} · ${esc(a.absence_type)}</strong>
+          <p>${esc(a.starts_on)} bis ${esc(a.ends_on)}</p>
+          <p>${esc(a.reason)}</p>
+          <p>Status: ${esc(a.status)}</p>
+          ${isManagement()&&a.status==='Beantragt'&&a.user_id!==me.id?`
+            <button data-approve="${esc(a.id)}">Genehmigen</button>
+            <button class="danger" data-reject="${esc(a.id)}">Ablehnen</button>
+          `:''}
+        </div>`
+      ).join('');
+
+      e.querySelectorAll('[data-approve]').forEach(b=>{
+        b.onclick=()=>act(
+          'absences/'+b.dataset.approve,
+          {status:'Genehmigt'},()=>page(p),'PATCH',true
+        );
+      });
+
+      e.querySelectorAll('[data-reject]').forEach(b=>{
+        b.onclick=()=>act(
+          'absences/'+b.dataset.reject,
+          {status:'Abgelehnt'},()=>page(p),'PATCH',true
+        );
+      });
+    }
+
+    // RECHNUNGEN
+
+    else if(p==='Rechnungen'){
+      const d=await api62('invoices');
+
+      e.innerHTML='<h2>Rechnungsverwaltung</h2>'+
+      (isManagement()?makeForm('invoice62',[
+        ['client_id','Mandanten-ID'],
+        ['case_id','Akten-ID (optional)'],
+        ['amount','Betrag in Credits','number'],
+        ['description','Leistungsbeschreibung','textarea'],
+        ['due_at','Zahlungsfrist','datetime-local']
+      ]):'')+
+      table(d.invoices,[
+        'invoice_number','client_id','description',
+        'amount','paid_amount','status','due_at'
+      ])+
+      '<p class="muted">Direkte Rechnungszahlung noch nicht angebunden.</p>';
+    }
+
+    // BENUTZERVERWALTUNG
+
+    else if(p==='Benutzerverwaltung'){
+      const d=await api62('users');
+
+      e.innerHTML='<h2>Benutzerverwaltung 6.2</h2>'+
+      table(d.users||d.result||[],[
+        'username','role','active','id','hired_at','terminated_at'
+      ])+
+      '<h3>Personalakte öffnen</h3>'+
+      makeForm('personnel62',[
+        ['user_id','Benutzer-ID']
+      ])+
+      '<pre id="personnelresult" style="white-space:pre-wrap"></pre>';
+    }
+
+    // PAPIERKORB
+
+    else if(p==='Papierkorb'){
+      const d=await api62('trash');
+
+      e.innerHTML='<h2>Papierkorb</h2>'+
+      table(d.trash,[
+        'object_type','object_id','deleted_by_name','deleted_at'
+      ])+
+      '<h3>Benutzerkonto wiederherstellen</h3>'+
+      makeForm('restore62',[
+        ['user_id','Benutzer-ID']
+      ]);
+    }
+
+    // BERECHTIGUNGEN
+
+    else if(p==='Berechtigungen'){
+      e.innerHTML='<h2>Individuelle Berechtigungen</h2>'+
+      makeForm('permissionsread62',[
+        ['user_id','Benutzer-ID']
+      ])+
+      '<div id="permissionsresult"></div>'+
+      (isLead()?makeForm('permissions62',[
+        ['user_id','Benutzer-ID'],
+        ['permission','Berechtigung','select',[
+          'cases.read',
+          'cases.write',
+          'cases.assign',
+          'documents.create',
+          'hearings.manage',
+          'tasks.manage',
+          'finance.read',
+          'finance.manage',
+          'personnel.read'
+        ]],
+        ['enabled','Status','select',[
+          'Aktiv','Deaktiviert'
+        ]]
+      ]):'')+
+      '<p class="muted">Vollständige Durchsetzung der Rechte noch nicht bestätigt.</p>';
+    }
+
+    // SICHERHEITSPROTOKOLL
+
+    else if(p==='Sicherheitsprotokoll'){
+      const d=await api62('security/audit');
+
+      e.innerHTML='<h2>Sicherheitsprotokoll</h2>'+
+      table(d.audit,[
+        'actor_name','target_name','action','details','created_at'
+      ]);
+    }
+
+    // PROFIL 6.2
+
+    else if(p==='Profil 6.2'){
+      const d=await api62('profile');
+
+      e.innerHTML='<h2>Erweitertes Profil</h2>'+
+      table([d.profile||{}],[
+        'display_name','bio','theme','background',
+        'accent_color','frame'
+      ]);
+    }
+
+    // KANZLEI-DESIGN
+
+    else if(p==='Kanzlei-Design'){
+      const d=await api62('design');
+
+      e.innerHTML='<h2>Kanzlei-Design</h2>'+
+      makeForm('design62',[
+        ['theme','Farbschema','select',['dark','light']],
+        ['background','Hintergrund','select',[
+          'court','justitia','office','none'
+        ]],
+        ['accent_color','Akzentfarbe','color']
+      ],d.design||{
+        theme:'dark',
+        background:'court',
+        accent_color:'#d4af37'
+      })+
+      '<p class="muted">Visuelle Umsetzung noch nicht vollständig.</p>';
+    }
+
+    // FALLASSISTENT
+
+    else if(p==='Fallassistent'){
+      e.innerHTML='<h2>Klarrecht Fallassistent</h2>'+
+      '<p>Erstellt eine strukturierte Vorlage zur Fallprüfung.</p>'+
+      makeForm('ai62',[
+        ['case_id','Akten-ID (optional)'],
+        ['question','Sachverhalt','textarea']
+      ])+
+      '<pre id="airesult" style="white-space:pre-wrap"></pre>'+
+      '<p class="muted">Keine externe KI-Anbindung.</p>';
+    }
+
+    // SYSTEMSTATUS
+
+    else if(p==='Systemstatus'){
+      const d=await api62('status');
+
+      e.innerHTML='<h2>Systemstatus</h2>'+
+      '<div class="card">'+
+      '<h3>Klarrecht Ultimate '+esc(d.version||'6.2')+'</h3>'+
+      '<p class="success">API erfolgreich verbunden</p>'+
+      '<p>Benutzer: '+esc(me.username)+'</p>'+
+      '<p>Rolle: '+esc(me.role)+'</p>'+
+      '</div>'+
+      '<h3>Gemeldete Module</h3>'+
+      (Array.isArray(d.modules)?d.modules:[]).map(x=>
+        `<div class="card">${esc(x)}</div>`
+      ).join('');
+    }
+
+    else if(p==='Alte App'){
+      e.innerHTML='<h2>Vorhandene 5.1-Funktionen</h2>'+
+      '<p>Das bestehende Backend bleibt unverändert. '+
+      'Die vollständige alte Oberfläche liegt nicht vor.</p>';
+    }
+
+    if(version!==pageVersion)return;
+
+    root.replaceChildren(e);
+
+    // FORMULARE VERBINDEN
+
+    const oldForms=[
+      ['send','wallet/send'],
+      ['case','cases'],
+      ['profile','profile'],
+      ['announcement','announcements'],
+      ['feedback','feedback'],
+      ['fund','company/fund'],
+      ['companysend','company/send'],
+      ['grant','wallet/grant'],
+      ['receipt','payroll/receipt'],
+      ['grant61','wallet/grant'],
+      ['deduct61','wallet/deduct'],
+      ['newclient','clients']
+    ];
+
+    for(const [name,path] of oldForms){
+      bind(name,path,p);
+    }
+
+    const newForms=[
+      ['hearing62','hearings'],
+      ['document62','documents'],
+      ['summons62','documents/summons'],
+      ['verdict62','verdicts'],
+      ['task62','tasks'],
+      ['roster62','roster'],
+      ['absence62','absences'],
+      ['invoice62','invoices'],
+      ['restore62','users/restore']
+    ];
+
+    for(const [name,path] of newForms){
+      bind(name,path,p,'POST',true);
+    }
+
+    bind('design62','design',p,'PATCH',true);
+
+    if($('#opendoc62')){
+      $('#opendoc62').onsubmit=async ev=>{
+        ev.preventDefault();
+
+        try{
+          const d=await api62(
+            'documents/'+encodeURIComponent(
+              form(ev.target).document_id
+            )
+          );
+
+          $('#doccontent').textContent=d.document.content;
+
+        }catch(e){
+          alertMsg(e.message,true);
+        }
+      };
+    }
+
+    if($('#personnel62')){
+      $('#personnel62').onsubmit=async ev=>{
+        ev.preventDefault();
+
+        try{
+          const d=await api62(
+            'personnel/'+encodeURIComponent(
+              form(ev.target).user_id
+            )
+          );
+
+          $('#personnelresult').textContent=
+            JSON.stringify(d,null,2);
+
+        }catch(e){
+          alertMsg(e.message,true);
+        }
+      };
+    }
+
+    if($('#permissionsread62')){
+      $('#permissionsread62').onsubmit=async ev=>{
+        ev.preventDefault();
+
+        try{
+          const d=await api62(
+            'permissions/'+encodeURIComponent(
+              form(ev.target).user_id
+            )
+          );
+
+          $('#permissionsresult').innerHTML=table(
+            d.permissions,['permission','enabled']
+          );
+
+        }catch(e){
+          alertMsg(e.message,true);
+        }
+      };
+    }
+
+    if($('#permissions62')){
+      $('#permissions62').onsubmit=ev=>{
+        ev.preventDefault();
+
+        const d=form(ev.target);
+        d.enabled=d.enabled==='Aktiv';
+
+        act(
+          'permissions',d,
+          ()=>page(p),'POST',true
+        );
+      };
+    }
+
+    if($('#ai62')){
+      $('#ai62').onsubmit=async ev=>{
+        ev.preventDefault();
+
+        try{
+          const d=form(ev.target);
+          d.case_id=d.case_id||null;
+
+          const result=await api62(
+            'ai/analyze','POST',d
+          );
+
+          $('#airesult').textContent=
+            result.answer||JSON.stringify(result,null,2);
+
+        }catch(e){
+          alertMsg(e.message,true);
+        }
+      };
+    }
+
+  }catch(ex){
+    if(version===pageVersion){
+      root.innerHTML='<div class="card">'+
+      '<h3 class="error">Fehler beim Laden</h3>'+
+      '<p>'+esc(ex.message)+'</p>'+
+      '<button id="retry">Erneut versuchen</button>'+
+      '</div>';
+
+      $('#retry').onclick=()=>page(p);
+    }
+  }
+}
+
+// MANDANTENDATEIEN
+
+async function clientFiles(cid){
+  try{
+    const root=document.getElementById('files-'+cid);
+    const d=await api('clients/'+cid+'/files');
+
+    if(!root)return;
+
+    root.innerHTML=
+      '<input type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.txt">'+
+      '<button data-upload>Hochladen</button>'+
+      d.files.map(f=>
+        `<p>${esc(f.filename)}
+          <button data-download="${esc(f.id)}">Herunterladen</button>
+        </p>`
+      ).join('');
+
+    root.querySelector('[data-upload]').onclick=async()=>{
+      try{
+        const f=root.querySelector('input').files[0];
+
+        if(!f||f.size>2000000){
+          throw Error('Datei auswählen (max. 2 MB)');
+        }
+
+        const data=await new Promise((resolve,reject)=>{
+          const r=new FileReader();
+
+          r.onload=()=>resolve(r.result.split(',')[1]);
+          r.onerror=reject;
+          r.readAsDataURL(f);
+        });
+
+        await act(
+          'clients/'+cid+'/files',
+          {
+            filename:f.name,
+            mime:f.type,
+            data
+          },
+          ()=>clientFiles(cid)
+        );
+
+      }catch(e){
+        alertMsg(e.message,true);
+      }
+    };
+
+    root.querySelectorAll('[data-download]').forEach(b=>{
+      b.onclick=async()=>{
+        try{
+          const f=await api(
+            'clients/'+cid+'/files/'+b.dataset.download
+          );
+
+          const bytes=Uint8Array.from(
+            atob(f.data),c=>c.charCodeAt(0)
+          );
+
+          const url=URL.createObjectURL(
+            new Blob([bytes],{type:f.mime})
+          );
+
+          const a=document.createElement('a');
+
+          a.href=url;
+          a.download=f.filename;
+          a.click();
+
+          setTimeout(()=>{
+            URL.revokeObjectURL(url);
+          },1000);
+
+        }catch(e){
+          alertMsg(e.message,true);
+        }
+      };
+    });
+
+  }catch(e){
+    alertMsg(e.message,true);
+  }
+}
+
+// AUTOMATISCHER START
+
+if(token)start();
+
+</script>
+</body>
+</html>
