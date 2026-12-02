@@ -193,4 +193,98 @@ export const handler=async event=>{
   if(path==='messages'&&method==='POST'){
    const msg=String(body.body||'').trim();if(!msg||msg.length>2000)return json(400,{error:'Nachricht ungültig.'});
    const recipient=body.recipient_id||null;if(recipient){const found=await db`SELECT id FROM kr_users WHERE id=${recipient} AND active=true`;if(!found.length)return json(400,{error:'Empfänger unbekannt.'})}
-   await db`INSERT INTO kr_messages(sender_id,recipient
+   await db`INSERT INTO kr_messages(sender_id,recipient_id,body) VALUES (${me.id},${recipient},${msg})`;return json(201,{ok:true});
+  }
+  if(path==='records'&&method==='GET'){
+   await schema(db);
+   const kind=String(event.queryStringParameters?.kind||'');
+   if(!['termine','dokumente','rechnungen','zahlungen','protokoll'].includes(kind))return json(400,{error:'Bereich ungültig.'});
+   if(['rechnungen','zahlungen'].includes(kind)&&!owner&&me.role!=='Bürokraft')return json(403,{error:'Keine Berechtigung für Finanzen.'});
+   const rows=owner||me.role==='Bürokraft'?await db`SELECT r.*,u.username creator FROM kr_records r JOIN kr_users u ON u.id=r.creator_id WHERE r.kind=${kind} ORDER BY r.created_at DESC LIMIT 300`:await db`SELECT r.*,u.username creator FROM kr_records r JOIN kr_users u ON u.id=r.creator_id WHERE r.kind=${kind} AND r.creator_id=${me.id} ORDER BY r.created_at DESC LIMIT 300`;
+   return json(200,{records:rows});
+  }
+  if(path==='records'&&method==='POST'){
+   await schema(db);
+   const kind=String(body.kind||''),title=String(body.title||'').trim(),details=String(body.details||'').slice(0,10000);
+   if(!['termine','dokumente','rechnungen','zahlungen','protokoll'].includes(kind)||!title||title.length>180)return json(400,{error:'Bereich oder Titel ungültig.'});
+   if(['rechnungen','zahlungen'].includes(kind)&&!owner&&me.role!=='Bürokraft')return json(403,{error:'Keine Berechtigung für Finanzen.'});
+   const amount=Number(body.amount||0);if(!Number.isFinite(amount)||Math.abs(amount)>100000000)return json(400,{error:'Betrag ungültig.'});
+   const due=body.due_date||null,status=String(body.status||'Offen').slice(0,50);
+   await db`INSERT INTO kr_records(kind,title,details,amount,due_date,status,creator_id) VALUES (${kind},${title},${details},${amount},${due},${status},${me.id})`;
+   return json(201,{ok:true});
+  }
+  if(path.startsWith('records/')&&method==='PATCH'){
+   await schema(db);
+   const id=path.split('/')[1];const rows=await db`SELECT * FROM kr_records WHERE id=${id}`;
+   if(!rows.length)return json(404,{error:'Eintrag fehlt.'});
+   const r=rows[0];if(!owner&&r.creator_id!==me.id&&!(me.role==='Bürokraft'&&['rechnungen','zahlungen','termine'].includes(r.kind)))return json(403,{error:'Keine Berechtigung.'});
+   const status=String(body.status||'').slice(0,50);if(!status)return json(400,{error:'Status fehlt.'});
+   await db`UPDATE kr_records SET status=${status} WHERE id=${id}`;return json(200,{ok:true});
+  }
+  if(path==='cases'&&method==='GET'){
+   await schema(db);
+   return json(200,{cases:owner?await db`SELECT * FROM kr_cases ORDER BY created_at DESC`:await db`SELECT DISTINCT c.* FROM kr_cases c LEFT JOIN kr_case_access a ON a.case_id=c.id WHERE c.owner_id=${me.id} OR a.user_id=${me.id} ORDER BY c.created_at DESC`});
+  }
+  if(path==='cases'&&method==='POST'){
+   if(!body.name||!body.title)return json(400,{error:'Name und Titel fehlen.'});
+   await db`INSERT INTO kr_cases(name,title,notes,owner_id) VALUES (${String(body.name).slice(0,150)},${String(body.title).slice(0,150)},${String(body.notes||'').slice(0,10000)},${me.id})`;return json(201,{ok:true});
+  }
+
+  if(path.startsWith('cases/') && (path.endsWith('/files')||path.endsWith('/access'))){
+   await schema(db);
+   const parts=path.split('/'),cid=parts[1],action=parts[2];
+   if(!/^[0-9a-f-]{36}$/i.test(cid))return json(400,{error:'Ungültige Akte.'});
+   const cases=await db`SELECT id,owner_id FROM kr_cases WHERE id=${cid}`;
+   if(!cases.length)return json(404,{error:'Akte nicht gefunden.'});
+   const canManage=owner||cases[0].owner_id===me.id;
+   const allowed=canManage||(await db`SELECT user_id FROM kr_case_access WHERE case_id=${cid} AND user_id=${me.id}`).length>0;
+   if(!allowed)return json(403,{error:'Keine Berechtigung für diese Akte.'});
+   if(action==='access'){
+    if(method==='GET')return json(200,{access:await db`SELECT u.id,u.username,u.role FROM kr_case_access a JOIN kr_users u ON u.id=a.user_id WHERE a.case_id=${cid}`});
+    if(!canManage)return json(403,{error:'Nur Leitung oder Aktenverantwortliche.'});
+    const uid=String(body.user_id||'');
+    if(method==='POST'){
+     const found=await db`SELECT id FROM kr_users WHERE id=${uid} AND active=true`;
+     if(!found.length)return json(400,{error:'Mitarbeiter nicht gefunden.'});
+     await db`INSERT INTO kr_case_access(case_id,user_id) VALUES (${cid},${uid}) ON CONFLICT DO NOTHING`;
+     return json(201,{ok:true});
+    }
+    if(method==='DELETE'){await db`DELETE FROM kr_case_access WHERE case_id=${cid} AND user_id=${uid}`;return json(200,{ok:true})}
+   }
+   if(action==='files'){
+    if(method==='GET')return json(200,{files:await db`SELECT f.id,f.filename,f.mime,f.category,f.description,f.size_bytes,f.created_at,u.username uploader FROM kr_case_files f JOIN kr_users u ON u.id=f.uploader_id WHERE f.case_id=${cid} ORDER BY f.created_at DESC`});
+    if(method==='POST'){
+     const filename=String(body.filename||'').trim().slice(0,180);
+     const mime=String(body.mime||'application/octet-stream').slice(0,120);
+     const category=String(body.category||'Sonstiges').slice(0,60);
+     const description=String(body.description||'').slice(0,1000);
+     const data=String(body.data||'');
+     if(!filename||!['application/pdf','image/png','image/jpeg','text/plain','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(mime)||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data))return json(400,{error:'Datei oder Dateityp ungültig.'});
+     const size=Math.floor(data.length*3/4)-(data.endsWith('==')?2:data.endsWith('=')?1:0);
+     if(size<1||size>2000000)return json(413,{error:'Datei muss zwischen 1 Byte und 2 MB groß sein.'});
+     await db`INSERT INTO kr_case_files(case_id,filename,mime,category,description,content,size_bytes,uploader_id) VALUES (${cid},${filename},${mime},${category},${description},decode(${data},'base64'),${size},${me.id})`;
+     return json(201,{ok:true});
+    }
+   }
+  }
+  if(path.startsWith('files/')){
+   await schema(db);
+   const id=path.split('/')[1];
+   if(!/^[0-9a-f-]{36}$/i.test(id))return json(400,{error:'Ungültige Datei.'});
+   const rows=await db`SELECT f.id,f.filename,f.mime,f.uploader_id,c.owner_id,c.id case_id FROM kr_case_files f JOIN kr_cases c ON c.id=f.case_id WHERE f.id=${id}`;
+   if(!rows.length)return json(404,{error:'Datei nicht gefunden.'});
+   const f=rows[0];
+   const allowed=owner||f.owner_id===me.id||(await db`SELECT user_id FROM kr_case_access WHERE case_id=${f.case_id} AND user_id=${me.id}`).length>0;
+   if(!allowed)return json(403,{error:'Keine Berechtigung.'});
+   if(method==='DELETE'){
+    if(!owner&&f.owner_id!==me.id&&f.uploader_id!==me.id)return json(403,{error:'Löschen nicht erlaubt.'});
+    await db`DELETE FROM kr_case_files WHERE id=${id}`;return json(200,{ok:true});
+   }
+   if(method==='GET'){
+    const data=await db`SELECT encode(content,'base64') AS data FROM kr_case_files WHERE id=${id}`;
+    return json(200,{filename:f.filename,mime:f.mime,data:data[0].data});
+   }
+  }
+  return json(404,{error:'Nicht gefunden.'});
+ }catch(e){console.error(e);return json(500,{error:'Serverfehler. Prüfe Datenbank und Konfiguration.'})}
+};
