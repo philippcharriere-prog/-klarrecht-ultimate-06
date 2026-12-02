@@ -270,7 +270,6 @@ export const handler = async event => {
     await initialize(q);
 
     // Die API-Funktionen folgen in Teil 2 bis 6.
-
     // ========================================
     // KLARRECHT ULTIMATE 6.2
     // TEIL 2: BENUTZER & PERSONAL
@@ -855,8 +854,7 @@ export const handler = async event => {
     // ENDE TEIL 2
     // TEIL 3 WIRD HIER ANGEFÜGT
     // ========================================
-  
-    // ========================================
+      // ========================================
     // KLARRECHT ULTIMATE 6.2
     // TEIL 3: PROFILE & DESIGN
     // ========================================
@@ -1311,15 +1309,10 @@ export const handler = async event => {
     // ========================================
     // ENDE TEIL 3
     // TEIL 4 WIRD HIER ANGEFÜGT
-    // ========================================
-  
-    // ========================================
+    // ========================================    // ========================================
     // KLARRECHT ULTIMATE 6.2
     // TEIL 4: AKTENVERWALTUNG
     // ========================================
-
-    // Zusätzliche Datenbanktabellen
-    // Keine vorhandenen Fälle werden gelöscht.
 
     await q`
       CREATE SEQUENCE IF NOT EXISTS kr62_case_number_seq
@@ -1378,11 +1371,7 @@ export const handler = async event => {
       ON kr62_case_events(case_id)
     `;
 
-    // Die vorhandene Tabelle kr62_case_details
-    // erhält einen automatischen Nummernstandard.
-    //
-    // Nummernformat:
-    // KR-2026-000001
+    // AUTOMATISCHE AKTENNUMMER
 
     const makeCaseNumber = async () => {
       const result = await q`
@@ -1399,7 +1388,8 @@ export const handler = async event => {
       );
     };
 
-    // Berechtigung für einzelne Akten prüfen
+    // BERECHTIGUNGEN
+
     const getCase = async caseId => {
       if (!validId(caseId)) return null;
 
@@ -1461,7 +1451,6 @@ export const handler = async event => {
         });
       }
 
-      // Detailzeile zunächst ohne Nummer anlegen
       await q`
         INSERT INTO kr62_case_details(case_id)
         VALUES (${caseId})
@@ -1508,7 +1497,6 @@ export const handler = async event => {
     // ----------------------------------------
     // AKTENLISTE MIT SUCHFUNKTION
     // GET /v62/cases
-    // GET /v62/cases?search=Lee
     // ----------------------------------------
 
     if (
@@ -2107,7 +2095,6 @@ export const handler = async event => {
       const caseId = path.split('/')[1];
       const caseRow = await getCase(caseId);
 
-      // Zeugenaussagen nur für Kanzleimitarbeiter
       if (!employee || !caseRow) {
         return forbidden();
       }
@@ -2174,9 +2161,7 @@ export const handler = async event => {
     // ========================================
     // ENDE TEIL 4
     // TEIL 5 WIRD HIER ANGEFÜGT
-    // ========================================
-  
-    // ========================================
+    // ========================================    // ========================================
     // KLARRECHT ULTIMATE 6.2
     // TEIL 5: GERICHT, PERSONAL & FINANZEN
     // ========================================
@@ -2199,10 +2184,6 @@ export const handler = async event => {
       return value && Number.isFinite(d.getTime())
         ? d.toISOString() : null;
     };
-
-    // ----------------------------------------
-    // ZUSÄTZLICHE DATENBANKTABELLEN
-    // ----------------------------------------
 
     await q`
       CREATE TABLE IF NOT EXISTS kr62_documents (
@@ -2293,8 +2274,6 @@ export const handler = async event => {
 
     // ----------------------------------------
     // GERICHTSTERMINE
-    // GET /v62/hearings
-    // POST /v62/hearings
     // ----------------------------------------
 
     if (path === 'hearings' && method === 'GET') {
@@ -2350,8 +2329,7 @@ export const handler = async event => {
     }
 
     // ----------------------------------------
-    // VORLADUNG ALS DOKUMENT ERSTELLEN
-    // POST /v62/documents/summons
+    // VORLADUNGEN
     // ----------------------------------------
 
     if (
@@ -2430,9 +2408,7 @@ export const handler = async event => {
     }
 
     // ----------------------------------------
-    // DOKUMENTE
-    // GET /v62/documents?case_id=...
-    // POST /v62/documents
+    // DOKUMENTENVERWALTUNG
     // ----------------------------------------
 
     if (path === 'documents' && method === 'GET') {
@@ -2496,11 +2472,6 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
-    // DOKUMENT ANZEIGEN
-    // GET /v62/documents/:id
-    // ----------------------------------------
-
     if (
       /^documents\/[0-9a-f-]{36}$/i.test(path) &&
       method === 'GET'
@@ -2528,9 +2499,7 @@ export const handler = async event => {
     }
 
     // ----------------------------------------
-    // URTEILE
-    // GET /v62/verdicts
-    // POST /v62/verdicts
+    // GERICHTSURTEILE
     // ----------------------------------------
 
     if (path === 'verdicts' && method === 'GET') {
@@ -2548,14 +2517,14 @@ export const handler = async event => {
     }
 
     if (path === 'verdicts' && method === 'POST') {
-      if (!management) return forbidden();
+      if (!employee) return forbidden();
 
       const caseId = body.case_id;
-      const verdict = clean(body.verdict, 5000);
-      const reasoning = clean(body.reasoning, 10000);
       const hearingId = body.hearing_id || null;
+      const verdict = clean(body.verdict, 10000);
+      const reasoning = clean(body.reasoning, 20000);
 
-      if (!(await getCase(caseId)) || !verdict) {
+      if (!verdict || !(await getCase(caseId))) {
         return response(400, {
           error: 'Akte oder Urteil ungültig'
         });
@@ -2568,1647 +2537,15 @@ export const handler = async event => {
           });
         }
 
-        const matches = await q`
+        const hearings = await q`
           SELECT id FROM kr62_hearings
           WHERE id = ${hearingId}
             AND case_id = ${caseId}
         `;
 
-        if (!matches.length) {
-          return response(400, {
-            error: 'Termin gehört nicht zur Akte'
-          });
-        }
-      }
-
-      const rows = await q`
-        INSERT INTO kr62_verdicts (
-          case_id, hearing_id, verdict,
-          reasoning, created_by
-        )
-        VALUES (
-          ${caseId}, ${hearingId},
-          ${verdict}, ${reasoning}, ${me.id}
-        )
-        RETURNING *
-      `;
-
-      return response(201, {
-        ok: true, verdict: rows[0]
-      });
-    }
-
-    // ----------------------------------------
-    // MITARBEITERAUFGABEN
-    // GET /v62/tasks
-    // POST /v62/tasks
-    // PATCH /v62/tasks/:id
-    // ----------------------------------------
-
-    if (path === 'tasks' && method === 'GET') {
-      if (!employee) return forbidden();
-
-      const tasks = await q`
-        SELECT t.*, u.username AS assigned_name
-        FROM kr62_tasks t
-        LEFT JOIN kr_users u ON u.id = t.assigned_to
-        WHERE (
-          ${management}
-          OR t.assigned_to = ${me.id}
-          OR t.created_by = ${me.id}
-        )
-        ORDER BY t.due_at ASC NULLS LAST
-        LIMIT 200
-      `;
-
-      return response(200, { tasks });
-    }
-
-    if (path === 'tasks' && method === 'POST') {
-      if (!employee) return forbidden();
-
-      const title = clean(body.title, 200);
-      const description = clean(body.description, 5000);
-      const assignee = body.assigned_to || me.id;
-      const dueAt = body.due_at
-        ? dateValue(body.due_at) : null;
-      const priority = clean(body.priority, 30) || 'Normal';
-
-      if (
-        !title ||
-        !validId(assignee) ||
-        (body.due_at && !dueAt) ||
-        !priorities.includes(priority)
-      ) {
-        return response(400, {
-          error: 'Ungültige Aufgabenangaben'
-        });
-      }
-
-      if (!management && assignee !== me.id) {
-        return forbidden();
-      }
-
-      const users = await q`
-        SELECT id FROM kr_users
-        WHERE id = ${assignee}
-          AND role IN (
-            'Leitung', 'Stv. Leitung',
-            'Bürokraft', 'Anwalt'
-          )
-          AND active = true
-          AND deleted_at IS NULL
-      `;
-
-      if (!users.length) {
-        return response(400, {
-          error: 'Mitarbeiter nicht verfügbar'
-        });
-      }
-
-      const rows = await q`
-        INSERT INTO kr62_tasks (
-          title, description, assigned_to,
-          created_by, due_at, priority
-        )
-        VALUES (
-          ${title}, ${description}, ${assignee},
-          ${me.id}, ${dueAt}, ${priority}
-        )
-        RETURNING *
-      `;
-
-      return response(201, {
-        ok: true, task: rows[0]
-      });
-    }
-
-    if (
-      /^tasks\/[0-9a-f-]{36}$/i.test(path) &&
-      method === 'PATCH'
-    ) {
-      if (!employee) return forbidden();
-
-      const taskId = path.split('/')[1];
-      const status = clean(body.status, 40);
-
-      if (!taskStatuses.includes(status)) {
-        return response(400, {
-          error: 'Ungültiger Aufgabenstatus'
-        });
-      }
-
-      const rows = await q`
-        UPDATE kr62_tasks
-        SET status = ${status}
-        WHERE id = ${taskId}
-          AND (
-            ${management}
-            OR assigned_to = ${me.id}
-            OR created_by = ${me.id}
-          )
-        RETURNING id, status
-      `;
-
-      if (!rows.length) {
-        return response(404, {
-          error: 'Aufgabe nicht gefunden'
-        });
-      }
-
-      return response(200, {
-        ok: true, task: rows[0]
-      });
-    }
-
-    // ----------------------------------------
-    // DIENSTPLAN
-    // GET /v62/roster
-    // POST /v62/roster
-    // ----------------------------------------
-
-    if (path === 'roster' && method === 'GET') {
-      if (!employee) return forbidden();
-
-      const roster = await q`
-        SELECT r.*, u.username
-        FROM kr62_rosters r
-        JOIN kr_users u ON u.id = r.user_id
-        WHERE ${management} OR r.user_id = ${me.id}
-        ORDER BY r.starts_at ASC
-        LIMIT 200
-      `;
-
-      return response(200, { roster });
-    }
-
-    if (path === 'roster' && method === 'POST') {
-      if (!management) return forbidden();
-
-      const userId = body.user_id;
-      const startsAt = dateValue(body.starts_at);
-      const endsAt = dateValue(body.ends_at);
-      const notes = clean(body.notes, 2000);
-
-      if (
-        !validId(userId) ||
-        !startsAt ||
-        !endsAt ||
-        endsAt <= startsAt
-      ) {
-        return response(400, {
-          error: 'Ungültige Dienstzeiten'
-        });
-      }
-
-      const staffRows = await q`
-        SELECT id FROM kr_users
-        WHERE id = ${userId}
-          AND role IN (
-            'Leitung', 'Stv. Leitung',
-            'Bürokraft', 'Anwalt'
-          )
-          AND active = true
-          AND deleted_at IS NULL
-      `;
-
-      if (!staffRows.length) {
-        return response(400, {
-          error: 'Mitarbeiter nicht gefunden'
-        });
-      }
-
-      const rows = await q`
-        INSERT INTO kr62_rosters (
-          user_id, starts_at, ends_at,
-          notes, created_by
-        )
-        VALUES (
-          ${userId}, ${startsAt}, ${endsAt},
-          ${notes}, ${me.id}
-        )
-        RETURNING *
-      `;
-
-      return response(201, {
-        ok: true, roster: rows[0]
-      });
-    }
-
-    // ----------------------------------------
-    // URLAUB / ABWESENHEIT BEANTRAGEN
-    // GET /v62/absences
-    // POST /v62/absences
-    // PATCH /v62/absences/:id
-    // ----------------------------------------
-
-    if (path === 'absences' && method === 'GET') {
-      if (!employee) return forbidden();
-
-      const absences = await q`
-        SELECT a.*, u.username
-        FROM kr62_absences a
-        JOIN kr_users u ON u.id = a.user_id
-        WHERE ${management} OR a.user_id = ${me.id}
-        ORDER BY a.created_at DESC
-        LIMIT 200
-      `;
-
-      return response(200, { absences });
-    }
-
-    if (path === 'absences' && method === 'POST') {
-      if (!employee) return forbidden();
-
-      const type = clean(body.absence_type, 50);
-      const start = clean(body.starts_on, 10);
-      const end = clean(body.ends_on, 10);
-      const reason = clean(body.reason, 2000);
-
-      if (
-        !['Urlaub', 'Krankheit', 'Sonstiges'].includes(type) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(start) ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(end) ||
-        !dateValue(start) ||
-        !dateValue(end) ||
-        end < start
-      ) {
-        return response(400, {
-          error: 'Ungültige Abwesenheitsdaten'
-        });
-      }
-
-      const rows = await q`
-        INSERT INTO kr62_absences (
-          user_id, absence_type,
-          starts_on, ends_on, reason
-        )
-        VALUES (
-          ${me.id}, ${type},
-          ${start}, ${end}, ${reason}
-        )
-        RETURNING *
-      `;
-
-      return response(201, {
-        ok: true, absence: rows[0]
-      });
-    }
-
-    if (
-      /^absences\/[0-9a-f-]{36}$/i.test(path) &&
-      method === 'PATCH'
-    ) {
-      if (!management) return forbidden();
-
-      const absenceId = path.split('/')[1];
-      const status = clean(body.status, 30);
-
-      if (!['Genehmigt', 'Abgelehnt'].includes(status)) {
-        return response(400, {
-          error: 'Ungültige Entscheidung'
-        });
-      }
-
-      const rows = await q`
-        UPDATE kr62_absences
-        SET
-          status = ${status},
-          reviewed_by = ${me.id},
-          reviewed_at = now()
-        WHERE id = ${absenceId}
-          AND status = 'Beantragt'
-          AND user_id <> ${me.id}
-        RETURNING *
-      `;
-
-      if (!rows.length) {
-        return response(409, {
-          error: 'Antrag nicht verfügbar'
-        });
-      }
-
-      return response(200, {
-        ok: true, absence: rows[0]
-      });
-    }
-
-    // ----------------------------------------
-    // RECHNUNGEN ERSTELLEN
-    // GET /v62/invoices
-    // POST /v62/invoices
-    // ----------------------------------------
-
-    if (path === 'invoices' && method === 'GET') {
-      if (!employee && me.role !== 'Mandant') {
-        return forbidden();
-      }
-
-      const invoices = await q`
-        SELECT
-          id, invoice_number, case_id,
-          client_id, amount, paid_amount,
-          description, due_at, status, created_at
-        FROM kr62_invoices
-        WHERE ${management}
-           OR (
-             ${employee}
-             AND created_by = ${me.id}
-           )
-           OR client_id = ${me.id}
-        ORDER BY created_at DESC
-        LIMIT 200
-      `;
-
-      return response(200, { invoices });
-    }
-
-    if (path === 'invoices' && method === 'POST') {
-      if (!management) return forbidden();
-
-      const clientId = body.client_id;
-      const caseId = body.case_id || null;
-      const amount = Number(body.amount);
-      const description = clean(body.description, 3000);
-      const dueAt = dateValue(body.due_at);
-
-      if (
-        !validId(clientId) ||
-        !Number.isSafeInteger(amount) ||
-        amount < 0 ||
-        amount > 100000000 ||
-        !description ||
-        !dueAt
-      ) {
-        return response(400, {
-          error: 'Ungültige Rechnungsangaben'
-        });
-      }
-
-    // ========================================
-    // KLARRECHT ULTIMATE 6.2
-    // TEIL 4: AKTENVERWALTUNG
-    // ========================================
-
-    // Zusätzliche Datenbanktabellen
-    // Keine vorhandenen Fälle werden gelöscht.
-
-    await q`
-      CREATE SEQUENCE IF NOT EXISTS kr62_case_number_seq
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_case_folders (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        case_id UUID NOT NULL REFERENCES kr60_cases(id),
-        name TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        created_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now()
-      )
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_evidence (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        case_id UUID NOT NULL REFERENCES kr60_cases(id),
-        folder_id UUID REFERENCES kr62_case_folders(id),
-        title TEXT NOT NULL,
-        evidence_type TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        reference_url TEXT,
-        submitted_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now()
-      )
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_witnesses (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        case_id UUID NOT NULL REFERENCES kr60_cases(id),
-        name TEXT NOT NULL,
-        role TEXT NOT NULL DEFAULT 'Zeuge',
-        statement TEXT NOT NULL DEFAULT '',
-        notes TEXT NOT NULL DEFAULT '',
-        created_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now()
-      )
-    `;
-
-    await q`
-      CREATE INDEX IF NOT EXISTS kr62_evidence_case_idx
-      ON kr62_evidence(case_id)
-    `;
-
-    await q`
-      CREATE INDEX IF NOT EXISTS kr62_witnesses_case_idx
-      ON kr62_witnesses(case_id)
-    `;
-
-    await q`
-      CREATE INDEX IF NOT EXISTS kr62_events_case_idx
-      ON kr62_case_events(case_id)
-    `;
-
-    // Die vorhandene Tabelle kr62_case_details
-    // erhält einen automatischen Nummernstandard.
-    //
-    // Nummernformat:
-    // KR-2026-000001
-
-    const makeCaseNumber = async () => {
-      const result = await q`
-        SELECT nextval(
-          'kr62_case_number_seq'
-        ) AS number
-      `;
-
-      return (
-        'KR-' +
-        new Date().getUTCFullYear() +
-        '-' +
-        String(result[0].number).padStart(6, '0')
-      );
-    };
-
-    // Berechtigung für einzelne Akten prüfen
-    const getCase = async caseId => {
-      if (!validId(caseId)) return null;
-
-      const rows = await q`
-        SELECT *
-        FROM kr60_cases
-        WHERE id = ${caseId}
-        LIMIT 1
-      `;
-
-      return rows[0] || null;
-    };
-
-    const canReadCase = caseRow =>
-      !!caseRow && (
-        employee ||
-        (
-          me.role === 'Mandant' &&
-          caseRow.client_id === me.id
-        )
-      );
-
-    const canEditCase = caseRow =>
-      !!caseRow && employee;
-
-    const priorities = [
-      'Niedrig',
-      'Normal',
-      'Hoch',
-      'Dringend'
-    ];
-
-    const evidenceTypes = [
-      'Video',
-      'Bild',
-      'Dokument',
-      'Audio',
-      'Chatverlauf',
-      'Sonstiges'
-    ];
-
-    // ----------------------------------------
-    // AUTOMATISCHE AKTENNUMMER
-    // POST /v62/cases/number
-    // ----------------------------------------
-
-    if (
-      path === 'cases/number' &&
-      method === 'POST'
-    ) {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id;
-      const caseRow = await getCase(caseId);
-
-      if (!caseRow) {
-        return response(404, {
-          error: 'Akte nicht gefunden'
-        });
-      }
-
-      // Detailzeile zunächst ohne Nummer anlegen
-      await q`
-        INSERT INTO kr62_case_details(case_id)
-        VALUES (${caseId})
-        ON CONFLICT (case_id) DO NOTHING
-      `;
-
-      const existing = await q`
-        SELECT case_number
-        FROM kr62_case_details
-        WHERE case_id = ${caseId}
-      `;
-
-      if (existing[0]?.case_number) {
-        return response(200, {
-          case_number: existing[0].case_number
-        });
-      }
-
-      const number = await makeCaseNumber();
-
-      const updated = await q`
-        UPDATE kr62_case_details
-        SET
-          case_number = ${number},
-          updated_at = now()
-        WHERE case_id = ${caseId}
-          AND case_number IS NULL
-        RETURNING case_number
-      `;
-
-      const finalNumber = updated[0]?.case_number ||
-        (await q`
-          SELECT case_number
-          FROM kr62_case_details
-          WHERE case_id = ${caseId}
-        `)[0]?.case_number;
-
-      return response(200, {
-        ok: true,
-        case_number: finalNumber
-      });
-    }
-
-    // ----------------------------------------
-    // AKTENLISTE MIT SUCHFUNKTION
-    // GET /v62/cases
-    // GET /v62/cases?search=Lee
-    // ----------------------------------------
-
-    if (
-      path === 'cases' &&
-      method === 'GET'
-    ) {
-      const search = clean(
-        event.queryStringParameters?.search,
-        100
-      );
-
-      const term = '%' +
-        search.replace(/[%_\\]/g, '\\$&') +
-        '%';
-
-      const cases = await q`
-        SELECT
-          c.id,
-          c.client_id,
-          c.client_name,
-          c.incident,
-          c.status,
-          c.service_fee,
-          c.created_at,
-          d.case_number,
-          COALESCE(d.priority, 'Normal') AS priority,
-          d.assigned_to,
-          u.username AS assigned_name
-        FROM kr60_cases c
-        LEFT JOIN kr62_case_details d
-          ON d.case_id = c.id
-        LEFT JOIN kr_users u
-          ON u.id = d.assigned_to
-        WHERE (
-          ${employee}
-          OR c.client_id = ${me.id}
-        )
-        AND (
-          ${search} = ''
-          OR c.client_name ILIKE ${term}
-          OR c.incident ILIKE ${term}
-          OR d.case_number ILIKE ${term}
-        )
-        ORDER BY c.created_at DESC
-        LIMIT 100
-      `;
-
-      return response(200, {
-        cases,
-        count: cases.length
-      });
-    }
-
-    // ----------------------------------------
-    // EINZELNE AKTE ANZEIGEN
-    // GET /v62/cases/:id
-    // ----------------------------------------
-
-    if (
-      /^cases\/[0-9a-f-]{36}$/i.test(path) &&
-      method === 'GET'
-    ) {
-      const caseId = path.split('/')[1];
-      const caseRow = await getCase(caseId);
-
-      if (!caseRow) {
-        return response(404, {
-          error: 'Akte nicht gefunden'
-        });
-      }
-
-      if (!canReadCase(caseRow)) {
-        return forbidden();
-      }
-
-      const details = await q`
-        SELECT
-          d.*,
-          u.username AS assigned_name
-        FROM kr62_case_details d
-        LEFT JOIN kr_users u
-          ON u.id = d.assigned_to
-        WHERE d.case_id = ${caseId}
-      `;
-
-      const folders = await q`
-        SELECT id, name, description, created_at
-        FROM kr62_case_folders
-        WHERE case_id = ${caseId}
-        ORDER BY created_at ASC
-      `;
-
-      const events = await q`
-        SELECT
-          e.id,
-          e.event_type,
-          e.description,
-          e.created_at,
-          u.username AS actor_name
-        FROM kr62_case_events e
-        LEFT JOIN kr_users u
-          ON u.id = e.actor_id
-        WHERE e.case_id = ${caseId}
-        ORDER BY e.created_at DESC
-        LIMIT 200
-      `;
-
-      return response(200, {
-        case: caseRow,
-        details: details[0] || null,
-        folders,
-        events
-      });
-    }
-
-    // ----------------------------------------
-    // ANWALT EINER AKTE ZUWEISEN
-    // POST /v62/cases/assign
-    // ----------------------------------------
-
-    if (
-      path === 'cases/assign' &&
-      method === 'POST'
-    ) {
-      if (!management) return forbidden();
-
-      const caseId = body.case_id;
-      const lawyerId = body.user_id;
-
-      const caseRow = await getCase(caseId);
-
-      if (!caseRow) {
-        return response(404, {
-          error: 'Akte nicht gefunden'
-        });
-      }
-
-      if (!validId(lawyerId)) {
-        return response(400, {
-          error: 'Ungültige Mitarbeiter-ID'
-        });
-      }
-
-      const lawyers = await q`
-        SELECT id, username
-        FROM kr_users
-        WHERE id = ${lawyerId}
-          AND role IN (
-            'Anwalt',
-            'Leitung',
-            'Stv. Leitung'
-          )
-          AND active = true
-          AND deleted_at IS NULL
-        LIMIT 1
-      `;
-
-      if (!lawyers.length) {
-        return response(400, {
-          error: 'Kein aktiver Anwalt gefunden'
-        });
-      }
-
-      await q`
-        INSERT INTO kr62_case_details (
-          case_id,
-          assigned_to
-        )
-        VALUES (
-          ${caseId},
-          ${lawyerId}
-        )
-        ON CONFLICT (case_id)
-        DO UPDATE SET
-          assigned_to = ${lawyerId},
-          updated_at = now()
-      `;
-
-      await q`
-        INSERT INTO kr62_case_events (
-          case_id,
-          actor_id,
-          event_type,
-          description
-        )
-        VALUES (
-          ${caseId},
-          ${me.id},
-          'ANWALT_ZUGEWIESEN',
-          ${'Zugewiesen an ' + lawyers[0].username}
-        )
-      `;
-
-      return response(200, {
-        ok: true,
-        message: 'Anwalt zugewiesen'
-      });
-    }
-
-    // ----------------------------------------
-    // AKTENPRIORITÄT ÄNDERN
-    // POST /v62/cases/priority
-    // ----------------------------------------
-
-    if (
-      path === 'cases/priority' &&
-      method === 'POST'
-    ) {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id;
-      const priority = clean(body.priority, 30);
-
-      if (!priorities.includes(priority)) {
-        return response(400, {
-          error: 'Ungültige Priorität'
-        });
-      }
-
-      const caseRow = await getCase(caseId);
-
-      if (!canEditCase(caseRow)) {
-        return forbidden();
-      }
-
-      await q`
-        INSERT INTO kr62_case_details (
-          case_id,
-          priority
-        )
-        VALUES (
-          ${caseId},
-          ${priority}
-        )
-        ON CONFLICT (case_id)
-        DO UPDATE SET
-          priority = ${priority},
-          updated_at = now()
-      `;
-
-      await q`
-        INSERT INTO kr62_case_events (
-          case_id,
-          actor_id,
-          event_type,
-          description
-        )
-        VALUES (
-          ${caseId},
-          ${me.id},
-          'PRIORITY_CHANGED',
-          ${'Priorität: ' + priority}
-        )
-      `;
-
-      return response(200, {
-        ok: true,
-        priority
-      });
-    }
-
-    // ----------------------------------------
-    // AKTENVERLAUF EINTRAG HINZUFÜGEN
-    // POST /v62/cases/event
-    // ----------------------------------------
-
-    if (
-      path === 'cases/event' &&
-      method === 'POST'
-    ) {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id;
-      const description = clean(
-        body.description,
-        5000
-      );
-
-      if (description.length < 3) {
-        return response(400, {
-          error: 'Beschreibung zu kurz'
-        });
-      }
-
-      const caseRow = await getCase(caseId);
-
-      if (!canEditCase(caseRow)) {
-        return forbidden();
-      }
-
-      const result = await q`
-        INSERT INTO kr62_case_events (
-          case_id,
-          actor_id,
-          event_type,
-          description
-        )
-        VALUES (
-          ${caseId},
-          ${me.id},
-          'AKTENNOTIZ',
-          ${description}
-        )
-        RETURNING id, created_at
-      `;
-
-      return response(201, {
-        ok: true,
-        event: result[0]
-      });
-    }
-
-    // ----------------------------------------
-    // MANDANTEN-/AKTENORDNER ERSTELLEN
-    // POST /v62/cases/folder
-    // ----------------------------------------
-
-    if (
-      path === 'cases/folder' &&
-      method === 'POST'
-    ) {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id;
-      const name = clean(body.name, 120);
-      const description = clean(
-        body.description,
-        1000
-      );
-
-      if (!name) {
-        return response(400, {
-          error: 'Ordnername fehlt'
-        });
-      }
-
-      const caseRow = await getCase(caseId);
-
-      if (!canEditCase(caseRow)) {
-        return forbidden();
-      }
-
-      const result = await q`
-        INSERT INTO kr62_case_folders (
-          case_id,
-          name,
-          description,
-          created_by
-        )
-        VALUES (
-          ${caseId},
-          ${name},
-          ${description},
-          ${me.id}
-        )
-        RETURNING id, name, created_at
-      `;
-
-      return response(201, {
-        ok: true,
-        folder: result[0]
-      });
-    }
-
-    // ----------------------------------------
-    // BEWEISMITTEL HINZUFÜGEN
-    // POST /v62/cases/evidence
-    // ----------------------------------------
-
-    if (
-      path === 'cases/evidence' &&
-      method === 'POST'
-    ) {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id;
-      const title = clean(body.title, 200);
-      const type = clean(body.evidence_type, 40);
-      const description = clean(
-        body.description,
-        5000
-      );
-
-      const referenceUrl = clean(
-        body.reference_url,
-        1000
-      );
-
-      const folderId = body.folder_id || null;
-
-      if (!title || !evidenceTypes.includes(type)) {
-        return response(400, {
-          error: 'Titel oder Beweisart ungültig'
-        });
-      }
-
-      if (
-        referenceUrl &&
-        !/^https?:\/\/\S+$/i.test(referenceUrl)
-      ) {
-        return response(400, {
-          error: 'Ungültiger Beweislink'
-        });
-      }
-
-      const caseRow = await getCase(caseId);
-
-      if (!canEditCase(caseRow)) {
-        return forbidden();
-      }
-
-      if (folderId) {
-        if (!validId(folderId)) {
-          return response(400, {
-            error: 'Ungültige Ordner-ID'
-          });
-        }
-
-        const folders = await q`
-          SELECT id
-          FROM kr62_case_folders
-          WHERE id = ${folderId}
-            AND case_id = ${caseId}
-        `;
-
-        if (!folders.length) {
+        if (!hearings.length) {
           return response(404, {
-            error: 'Ordner gehört nicht zur Akte'
-          });
-        }
-      }
-
-      const result = await q`
-        INSERT INTO kr62_evidence (
-          case_id,
-          folder_id,
-          title,
-          evidence_type,
-          description,
-          reference_url,
-          submitted_by
-        )
-        VALUES (
-          ${caseId},
-          ${folderId},
-          ${title},
-          ${type},
-          ${description},
-          ${referenceUrl || null},
-          ${me.id}
-        )
-        RETURNING id, created_at
-      `;
-
-      await q`
-        INSERT INTO kr62_case_events (
-          case_id,
-          actor_id,
-          event_type,
-          description
-        )
-        VALUES (
-          ${caseId},
-          ${me.id},
-          'BEWEIS_HINZUGEFUEGT',
-          ${title}
-        )
-      `;
-
-      return response(201, {
-        ok: true,
-        evidence: result[0]
-      });
-    }
-
-    // ----------------------------------------
-    // BEWEISMITTEL ANZEIGEN
-    // GET /v62/cases/:id/evidence
-    // ----------------------------------------
-
-    if (
-      /^cases\/[0-9a-f-]{36}\/evidence$/i.test(path) &&
-      method === 'GET'
-    ) {
-      const caseId = path.split('/')[1];
-      const caseRow = await getCase(caseId);
-
-      if (!canReadCase(caseRow)) {
-        return forbidden();
-      }
-
-      const evidence = await q`
-        SELECT
-          e.id,
-          e.title,
-          e.evidence_type,
-          e.description,
-          e.reference_url,
-          e.folder_id,
-          e.created_at,
-          u.username AS submitted_by_name
-        FROM kr62_evidence e
-        LEFT JOIN kr_users u
-          ON u.id = e.submitted_by
-        WHERE e.case_id = ${caseId}
-        ORDER BY e.created_at DESC
-      `;
-
-      return response(200, {
-        evidence
-      });
-    }
-
-    // ----------------------------------------
-    // ZEUGEN HINZUFÜGEN
-    // POST /v62/cases/witness
-    // ----------------------------------------
-
-    if (
-      path === 'cases/witness' &&
-      method === 'POST'
-    ) {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id;
-      const name = clean(body.name, 150);
-      const role = clean(body.role, 100) || 'Zeuge';
-      const statement = clean(
-        body.statement,
-        10000
-      );
-      const notes = clean(body.notes, 3000);
-
-      if (!name) {
-        return response(400, {
-          error: 'Zeugenname fehlt'
-        });
-      }
-
-      const caseRow = await getCase(caseId);
-
-      if (!canEditCase(caseRow)) {
-        return forbidden();
-      }
-
-      const result = await q`
-        INSERT INTO kr62_witnesses (
-          case_id,
-          name,
-          role,
-          statement,
-          notes,
-          created_by
-        )
-        VALUES (
-          ${caseId},
-          ${name},
-          ${role},
-          ${statement},
-          ${notes},
-          ${me.id}
-        )
-        RETURNING id, created_at
-      `;
-
-      await q`
-        INSERT INTO kr62_case_events (
-          case_id,
-          actor_id,
-          event_type,
-          description
-        )
-        VALUES (
-          ${caseId},
-          ${me.id},
-          'ZEUGE_HINZUGEFUEGT',
-          ${name}
-        )
-      `;
-
-      return response(201, {
-        ok: true,
-        witness: result[0]
-      });
-    }
-
-    // ----------------------------------------
-    // ZEUGENLISTE
-    // GET /v62/cases/:id/witnesses
-    // ----------------------------------------
-
-    if (
-      /^cases\/[0-9a-f-]{36}\/witnesses$/i.test(path) &&
-      method === 'GET'
-    ) {
-      const caseId = path.split('/')[1];
-      const caseRow = await getCase(caseId);
-
-      // Zeugenaussagen nur für Kanzleimitarbeiter
-      if (!employee || !caseRow) {
-        return forbidden();
-      }
-
-      const witnesses = await q`
-        SELECT
-          id,
-          name,
-          role,
-          statement,
-          notes,
-          created_at
-        FROM kr62_witnesses
-        WHERE case_id = ${caseId}
-        ORDER BY created_at ASC
-      `;
-
-      return response(200, {
-        witnesses
-      });
-    }
-
-    // ----------------------------------------
-    // AKTENSTATISTIK
-    // GET /v62/cases/stats
-    // ----------------------------------------
-
-    if (
-      path === 'cases/stats' &&
-      method === 'GET'
-    ) {
-      if (!employee) return forbidden();
-
-      const stats = await q`
-        SELECT
-          COUNT(*)::int AS total,
-          COUNT(*) FILTER (
-            WHERE status = 'Eingereicht'
-          )::int AS submitted,
-          COUNT(*) FILTER (
-            WHERE status = 'In Prüfung'
-          )::int AS reviewing,
-          COUNT(*) FILTER (
-            WHERE status = 'Angenommen'
-          )::int AS accepted,
-          COUNT(*) FILTER (
-            WHERE status = 'Abgeschlossen'
-          )::int AS completed
-        FROM kr60_cases
-      `;
-
-      const urgent = await q`
-        SELECT COUNT(*)::int AS total
-        FROM kr62_case_details
-        WHERE priority = 'Dringend'
-      `;
-
-      return response(200, {
-        ...stats[0],
-        urgent: urgent[0]?.total || 0
-      });
-    }
-
-    // ========================================
-    // ENDE TEIL 4
-    // TEIL 5 WIRD HIER ANGEFÜGT
-    // ========================================
-        
-    // ========================================
-    // KLARRECHT ULTIMATE 6.2
-    // TEIL 5: GERICHT, PERSONAL & FINANZEN
-    // ========================================
-
-    const caseStatuses = [
-      'Eingereicht', 'In Prüfung', 'Angenommen',
-      'Abgelehnt', 'Abgeschlossen'
-    ];
-
-    const taskStatuses = [
-      'Offen', 'In Bearbeitung', 'Erledigt'
-    ];
-
-    const invoiceStatuses = [
-      'Offen', 'Teilbezahlt', 'Bezahlt', 'Storniert'
-    ];
-
-    const dateValue = value => {
-      const d = new Date(value);
-      return value && Number.isFinite(d.getTime())
-        ? d.toISOString() : null;
-    };
-
-    // ----------------------------------------
-    // ZUSÄTZLICHE DATENBANKTABELLEN
-    // ----------------------------------------
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_documents (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        case_id UUID REFERENCES kr60_cases(id),
-        title TEXT NOT NULL,
-        document_type TEXT NOT NULL,
-        content TEXT NOT NULL,
-        created_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now()
-      )
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_verdicts (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        case_id UUID NOT NULL REFERENCES kr60_cases(id),
-        hearing_id UUID REFERENCES kr62_hearings(id),
-        verdict TEXT NOT NULL,
-        reasoning TEXT NOT NULL DEFAULT '',
-        decided_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        created_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now()
-      )
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_rosters (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id UUID NOT NULL REFERENCES kr_users(id),
-        starts_at TIMESTAMPTZ NOT NULL,
-        ends_at TIMESTAMPTZ NOT NULL,
-        notes TEXT NOT NULL DEFAULT '',
-        created_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now(),
-        CHECK (ends_at > starts_at)
-      )
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_absences (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id UUID NOT NULL REFERENCES kr_users(id),
-        absence_type TEXT NOT NULL,
-        starts_on DATE NOT NULL,
-        ends_on DATE NOT NULL,
-        reason TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'Beantragt',
-        reviewed_by UUID REFERENCES kr_users(id),
-        reviewed_at TIMESTAMPTZ,
-        created_at TIMESTAMPTZ DEFAULT now(),
-        CHECK (ends_on >= starts_on)
-      )
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_invoices (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        invoice_number TEXT UNIQUE NOT NULL,
-        case_id UUID REFERENCES kr60_cases(id),
-        client_id UUID NOT NULL REFERENCES kr_users(id),
-        amount BIGINT NOT NULL CHECK (amount >= 0),
-        paid_amount BIGINT NOT NULL DEFAULT 0
-          CHECK (paid_amount >= 0),
-        description TEXT NOT NULL,
-        due_at TIMESTAMPTZ NOT NULL,
-        status TEXT NOT NULL DEFAULT 'Offen',
-        created_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now(),
-        CHECK (paid_amount <= amount)
-      )
-    `;
-
-    await q`
-      CREATE TABLE IF NOT EXISTS kr62_invoice_reminders (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        invoice_id UUID NOT NULL REFERENCES kr62_invoices(id),
-        reminder_level INTEGER NOT NULL,
-        message TEXT NOT NULL,
-        created_by UUID REFERENCES kr_users(id),
-        created_at TIMESTAMPTZ DEFAULT now()
-      )
-    `;
-
-    await q`
-      CREATE SEQUENCE IF NOT EXISTS kr62_invoice_seq
-    `;
-
-    // ----------------------------------------
-    // GERICHTSTERMINE
-    // GET /v62/hearings
-    // POST /v62/hearings
-    // ----------------------------------------
-
-    if (path === 'hearings' && method === 'GET') {
-      if (!employee) return forbidden();
-
-      const hearings = await q`
-        SELECT h.*, c.client_name
-        FROM kr62_hearings h
-        LEFT JOIN kr60_cases c ON c.id = h.case_id
-        ORDER BY h.starts_at ASC
-        LIMIT 200
-      `;
-
-      return response(200, { hearings });
-    }
-
-    if (path === 'hearings' && method === 'POST') {
-      if (!employee) return forbidden();
-
-      const title = clean(body.title, 200);
-      const judge = clean(body.judge_name, 120);
-      const location = clean(body.location, 200);
-      const startsAt = dateValue(body.starts_at);
-      const caseId = body.case_id || null;
-
-      if (!title || !startsAt) {
-        return response(400, {
-          error: 'Titel oder gültiger Termin fehlt'
-        });
-      }
-
-      if (caseId && !(await getCase(caseId))) {
-        return response(404, {
-          error: 'Akte nicht gefunden'
-        });
-      }
-
-      const rows = await q`
-        INSERT INTO kr62_hearings (
-          case_id, title, judge_name, location,
-          starts_at, created_by
-        )
-        VALUES (
-          ${caseId}, ${title}, ${judge}, ${location},
-          ${startsAt}, ${me.id}
-        )
-        RETURNING *
-      `;
-
-      return response(201, {
-        ok: true, hearing: rows[0]
-      });
-    }
-
-    // ----------------------------------------
-    // VORLADUNG ALS DOKUMENT ERSTELLEN
-    // POST /v62/documents/summons
-    // ----------------------------------------
-
-    if (
-      path === 'documents/summons' &&
-      method === 'POST'
-    ) {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id;
-      const hearingId = body.hearing_id;
-      const recipient = clean(body.recipient, 150);
-
-      const caseRow = await getCase(caseId);
-
-      if (!caseRow || !recipient || !validId(hearingId)) {
-        return response(400, {
-          error: 'Akte, Termin oder Empfänger ungültig'
-        });
-      }
-
-      const hearings = await q`
-        SELECT *
-        FROM kr62_hearings
-        WHERE id = ${hearingId}
-          AND case_id = ${caseId}
-        LIMIT 1
-      `;
-
-      if (!hearings.length) {
-        return response(404, {
-          error: 'Gerichtstermin nicht gefunden'
-        });
-      }
-
-      const h = hearings[0];
-
-      const content = [
-        'ANWALTSKANZLEI KLARRECHT',
-        'VORLADUNG – RP-DOKUMENT',
-        '',
-        'Empfänger: ' + recipient,
-        'Mandant: ' + caseRow.client_name,
-        'Anlass: ' + h.title,
-        'Termin: ' + new Date(h.starts_at)
-          .toLocaleString('de-DE', {
-            timeZone: 'Europe/Berlin'
-          }),
-        'Ort: ' + (h.location || 'Nicht angegeben'),
-        'Richter: ' + (h.judge_name || 'Nicht angegeben'),
-        '',
-        'Bitte erscheinen Sie zum angegebenen Termin.',
-        '',
-        'Anwaltskanzlei Klarrecht'
-      ].join('\n');
-
-      const rows = await q`
-        INSERT INTO kr62_documents (
-          case_id, title, document_type,
-          content, created_by
-        )
-        VALUES (
-          ${caseId},
-          ${'Vorladung – ' + recipient},
-          'Vorladung',
-          ${content},
-          ${me.id}
-        )
-        RETURNING id, title, created_at
-      `;
-
-      return response(201, {
-        ok: true,
-        document: rows[0],
-        content
-      });
-    }
-
-    // ----------------------------------------
-    // DOKUMENTE
-    // GET /v62/documents?case_id=...
-    // POST /v62/documents
-    // ----------------------------------------
-
-    if (path === 'documents' && method === 'GET') {
-      if (!employee) return forbidden();
-
-      const caseId =
-        event.queryStringParameters?.case_id || null;
-
-      if (caseId && !(await getCase(caseId))) {
-        return response(404, {
-          error: 'Akte nicht gefunden'
-        });
-      }
-
-      const documents = await q`
-        SELECT id, case_id, title, document_type,
-               created_by, created_at
-        FROM kr62_documents
-        WHERE (${caseId}::uuid IS NULL OR case_id = ${caseId})
-        ORDER BY created_at DESC
-        LIMIT 200
-      `;
-
-      return response(200, { documents });
-    }
-
-    if (path === 'documents' && method === 'POST') {
-      if (!employee) return forbidden();
-
-      const caseId = body.case_id || null;
-      const title = clean(body.title, 200);
-      const type = clean(body.document_type, 80);
-      const content = clean(body.content, 50000);
-
-      if (!title || !type || !content) {
-        return response(400, {
-          error: 'Dokumentdaten unvollständig'
-        });
-      }
-
-      if (caseId && !(await getCase(caseId))) {
-        return response(404, {
-          error: 'Akte nicht gefunden'
-        });
-      }
-
-      const rows = await q`
-        INSERT INTO kr62_documents (
-          case_id, title, document_type,
-          content, created_by
-        )
-        VALUES (
-          ${caseId}, ${title}, ${type},
-          ${content}, ${me.id}
-        )
-        RETURNING id, title, created_at
-      `;
-
-      return response(201, {
-        ok: true, document: rows[0]
-      });
-    }
-
-    // ----------------------------------------
-    // DOKUMENT ANZEIGEN
-    // GET /v62/documents/:id
-    // ----------------------------------------
-
-    if (
-      /^documents\/[0-9a-f-]{36}$/i.test(path) &&
-      method === 'GET'
-    ) {
-      if (!employee) return forbidden();
-
-      const docId = path.split('/')[1];
-
-      const rows = await q`
-        SELECT *
-        FROM kr62_documents
-        WHERE id = ${docId}
-        LIMIT 1
-      `;
-
-      if (!rows.length) {
-        return response(404, {
-          error: 'Dokument nicht gefunden'
-        });
-      }
-
-      return response(200, {
-        document: rows[0]
-      });
-    }
-
-    // ----------------------------------------
-    // URTEILE
-    // GET /v62/verdicts
-    // POST /v62/verdicts
-    // ----------------------------------------
-
-    if (path === 'verdicts' && method === 'GET') {
-      if (!employee) return forbidden();
-
-      const verdicts = await q`
-        SELECT v.*, c.client_name
-        FROM kr62_verdicts v
-        JOIN kr60_cases c ON c.id = v.case_id
-        ORDER BY v.decided_at DESC
-        LIMIT 200
-      `;
-
-      return response(200, { verdicts });
-    }
-
-    if (path === 'verdicts' && method === 'POST') {
-      if (!management) return forbidden();
-
-      const caseId = body.case_id;
-      const verdict = clean(body.verdict, 5000);
-      const reasoning = clean(body.reasoning, 10000);
-      const hearingId = body.hearing_id || null;
-
-      if (!(await getCase(caseId)) || !verdict) {
-        return response(400, {
-          error: 'Akte oder Urteil ungültig'
-        });
-      }
-
-      if (hearingId) {
-        if (!validId(hearingId)) {
-          return response(400, {
-            error: 'Ungültige Termin-ID'
-          });
-        }
-
-        const matches = await q`
-          SELECT id FROM kr62_hearings
-          WHERE id = ${hearingId}
-            AND case_id = ${caseId}
-        `;
-
-        if (!matches.length) {
-          return response(400, {
-            error: 'Termin gehört nicht zur Akte'
+            error: 'Gerichtstermin nicht gefunden'
           });
         }
       }
@@ -4232,9 +2569,6 @@ export const handler = async event => {
 
     // ----------------------------------------
     // MITARBEITERAUFGABEN
-    // GET /v62/tasks
-    // POST /v62/tasks
-    // PATCH /v62/tasks/:id
     // ----------------------------------------
 
     if (path === 'tasks' && method === 'GET') {
@@ -4355,8 +2689,6 @@ export const handler = async event => {
 
     // ----------------------------------------
     // DIENSTPLAN
-    // GET /v62/roster
-    // POST /v62/roster
     // ----------------------------------------
 
     if (path === 'roster' && method === 'GET') {
@@ -4428,10 +2760,7 @@ export const handler = async event => {
     }
 
     // ----------------------------------------
-    // URLAUB / ABWESENHEIT BEANTRAGEN
-    // GET /v62/absences
-    // POST /v62/absences
-    // PATCH /v62/absences/:id
+    // URLAUB UND ABWESENHEIT
     // ----------------------------------------
 
     if (path === 'absences' && method === 'GET') {
@@ -4526,9 +2855,7 @@ export const handler = async event => {
     }
 
     // ----------------------------------------
-    // RECHNUNGEN ERSTELLEN
-    // GET /v62/invoices
-    // POST /v62/invoices
+    // RECHNUNGSÜBERSICHT
     // ----------------------------------------
 
     if (path === 'invoices' && method === 'GET') {
@@ -4555,6 +2882,11 @@ export const handler = async event => {
       return response(200, { invoices });
     }
 
+    // ----------------------------------------
+    // RECHNUNGEN ERSTELLEN
+    // KORRIGIERTER ABSCHNITT
+    // ----------------------------------------
+
     if (path === 'invoices' && method === 'POST') {
       if (!management) return forbidden();
 
@@ -4577,16 +2909,38 @@ export const handler = async event => {
         });
       }
 
-      
-    // ========================================
+      const clients = await q`
+        SELECT id FROM kr_users
+        WHERE id = ${clientId}
+          AND active = true
+          AND deleted_at IS NULL
+          AND role = 'Mandant'
+      `;
+
+      if (!clients.length) {
+        return response(404, {
+          error: 'Aktiver Mandant nicht gefunden'
+        });
+      }
+
+      if (caseId) {
+        const caseRow = await getCase(caseId);
+
+        if (!caseRow || caseRow.client_id !== clientId) {
+          return response(400, {
+            error: 'Akte gehört nicht zum Mandanten'
+          });
+        }
+      }
+
+      const seq = await q`
+         // ========================================
     // KLARRECHT ULTIMATE 6.2
     // TEIL 6: SICHERHEIT & ABSCHLUSS
     // ========================================
 
-    // ----------------------------------------
     // SICHERHEITSPROTOKOLL
     // GET /v62/security/audit
-    // ----------------------------------------
 
     if (
       path === 'security/audit' &&
@@ -4616,10 +2970,7 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // BERECHTIGUNGEN
-    // GET /v62/permissions/:userId
-    // ----------------------------------------
 
     const permissionNames = [
       'cases.read',
@@ -4666,11 +3017,9 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // BERECHTIGUNG SPEICHERN
     // POST /v62/permissions
     // NUR LEITUNG
-    // ----------------------------------------
 
     if (
       path === 'permissions' &&
@@ -4728,10 +3077,8 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // PAPIERKORB
     // GET /v62/trash
-    // ----------------------------------------
 
     if (
       path === 'trash' &&
@@ -4760,10 +3107,8 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // BENACHRICHTIGUNGEN ANZEIGEN
     // GET /v62/notifications
-    // ----------------------------------------
 
     if (
       path === 'notifications' &&
@@ -4786,10 +3131,8 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // BENACHRICHTIGUNG ALS GELESEN MARKIEREN
     // POST /v62/notifications/read
-    // ----------------------------------------
 
     if (
       path === 'notifications/read' &&
@@ -4822,10 +3165,8 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // INTERNE BENACHRICHTIGUNG SENDEN
     // POST /v62/notifications/send
-    // ----------------------------------------
 
     if (
       path === 'notifications/send' &&
@@ -4871,9 +3212,7 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // KI-ASSISTENT: ANFRAGENPROTOKOLL
-    // ----------------------------------------
 
     await q`
       CREATE TABLE IF NOT EXISTS kr62_ai_requests (
@@ -4885,12 +3224,9 @@ export const handler = async event => {
       )
     `;
 
-    // ----------------------------------------
-    // FALLASSISTENT – LOKALE ENTWURFSFUNKTION
+    // FALLASSISTENT
     // POST /v62/ai/analyze
-    //
-    // Keine externe KI-Anbindung.
-    // ----------------------------------------
+    // Keine externe KI-Anbindung
 
     if (
       path === 'ai/analyze' &&
@@ -4954,10 +3290,8 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // SYSTEMSTATUS
     // GET /v62/status
-    // ----------------------------------------
 
     if (
       path === 'status' &&
@@ -4987,9 +3321,7 @@ export const handler = async event => {
       });
     }
 
-    // ----------------------------------------
     // UNBEKANNTER ENDPUNKT
-    // ----------------------------------------
 
     return response(404, {
       error: 'API-Endpunkt nicht gefunden',
@@ -5011,5 +3343,3 @@ export const handler = async event => {
 // ========================================
 // ENDE KLARRECHT ULTIMATE 6.2
 // ========================================
-  
-      
