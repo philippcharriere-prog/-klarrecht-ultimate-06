@@ -308,3 +308,452 @@ export const handler=async event=>{
    const employees=await q`
     SELECT
      u.id,u.user
+COALESCE(p.weekly_amount,0) AS weekly_amount,
+     COALESCE(p.enabled,false) AS enabled
+    FROM kr_users u
+    LEFT JOIN kr60_payroll p ON p.user_id=u.id
+    WHERE u.role IN ('Anwalt','Bürokraft')
+    AND u.active=true AND u.deleted_at IS NULL
+    ORDER BY u.username
+   `;
+
+   return reply(200,{staff:employees});
+  }
+
+  // GEHALT: Wöchentliche Auszahlung manuell starten
+  if(path==='payroll/run'&&method==='POST'){
+   if(!lead)return forbidden();
+
+   const currentWeek=week();
+
+   const employees=await q`
+    SELECT p.user_id,p.weekly_amount,u.username
+    FROM kr60_payroll p
+    JOIN kr_users u ON u.id=p.user_id
+    WHERE p.enabled=true
+    AND p.weekly_amount>0
+    AND u.active=true
+    AND u.deleted_at IS NULL
+    AND u.role IN ('Anwalt','Bürokraft')
+    ORDER BY u.username
+   `;
+
+   const results=[];
+
+   for(const employee of employees){
+    const uid=employee.user_id;
+    const amount=Number(employee.weekly_amount);
+
+    if(!Number.isSafeInteger(amount)||amount<=0){
+     results.push({username:employee.username,status:'Ungültiger Betrag'});
+     continue;
+    }
+
+    const payment=await q`
+     WITH reserve AS (
+      INSERT INTO kr60_payruns(user_id,week,amount)
+      VALUES (${uid},${currentWeek},${amount})
+      ON CONFLICT(user_id,week) DO NOTHING
+      RETURNING id
+     ),
+     debit AS (
+      UPDATE kr60_wallets
+      SET balance=balance-${amount}
+      WHERE owner_key='company'
+      AND balance>=${amount}
+      AND EXISTS(SELECT 1 FROM reserve)
+      RETURNING owner_key
+     ),
+     credit AS (
+      INSERT INTO kr60_wallets(owner_key,balance)
+      SELECT ${'user:'+uid},${amount}
+      FROM debit
+      ON CONFLICT(owner_key)
+      DO UPDATE SET balance=kr60_wallets.balance+EXCLUDED.balance
+      RETURNING owner_key
+     ),
+     log_out AS (
+      INSERT INTO kr60_ledger(owner_key,delta,reason,ref)
+      SELECT 'company',${-amount},
+       ${'Wochengehalt '+currentWeek},
+       ${'payroll:'+uid+':'+currentWeek+':out'}
+      FROM credit
+      RETURNING id
+     ),
+     log_in AS (
+      INSERT INTO kr60_ledger(owner_key,delta,reason,ref)
+      SELECT ${'user:'+uid},${amount},
+       ${'Wochengehalt '+currentWeek},
+       ${'payroll:'+uid+':'+currentWeek+':in'}
+      FROM log_out
+      RETURNING id
+     ),
+     receipt AS (
+      INSERT INTO kr60_receipts(user_id,amount,memo,week)
+      SELECT ${uid},${amount},'Wöchentliches Mitarbeitergehalt',
+       ${currentWeek}
+      FROM log_in
+      RETURNING id
+     ),
+     notice AS (
+      INSERT INTO kr60_notifications(user_id,message)
+      SELECT ${uid},
+       ${'Dein Wochengehalt wurde ausgezahlt: '+amount+' Credits'}
+      FROM receipt
+      RETURNING id
+     )
+     SELECT
+      (SELECT count(*)::int FROM reserve) AS reserved,
+      (SELECT count(*)::int FROM debit) AS debited,
+      (SELECT count(*)::int FROM notice) AS notified
+    `;
+
+    const r=payment[0];
+
+    results.push({
+     username:employee.username,
+     amount,
+     status:r?.notified===1
+      ?'Ausgezahlt'
+      :r?.reserved===0
+       ?'Bereits für diese Woche verarbeitet'
+       :'Nicht ausgezahlt'
+    });
+   }
+
+   return reply(200,{ok:true,week:currentWeek,results});
+  }
+
+  // GEHALT: Eigene Abrechnungen ansehen
+  if(path==='payroll/receipts'&&method==='GET'){
+   const receipts=await q`
+    SELECT id,amount,memo,week,created_at
+    FROM kr60_receipts
+    WHERE user_id=${me.id}
+    ORDER BY created_at DESC
+    LIMIT 100
+   `;
+
+   return reply(200,{receipts});
+  }
+
+  // GEHALT: Alle Gehaltsabrechnungen für die Leitung
+  if(path==='payroll/all-receipts'&&method==='GET'){
+   if(!lead)return forbidden();
+
+   const receipts=await q`
+    SELECT r.*,u.username
+    FROM kr60_receipts r
+    JOIN kr_users u ON u.id=r.user_id
+    ORDER BY r.created_at DESC
+    LIMIT 300
+   `;
+
+   return reply(200,{receipts});
+  }
+
+  // BENACHRICHTIGUNGEN: Eigene Nachrichten anzeigen
+  if(path==='notifications'&&method==='GET'){
+   const notifications=await q`
+    SELECT id,message,created_at,read
+    FROM kr60_notifications
+    WHERE user_id=${me.id}
+    ORDER BY created_at DESC
+    LIMIT 150
+   `;
+
+   return reply(200,{notifications});
+  }
+
+  // BENACHRICHTIGUNGEN: Nachricht als gelesen markieren
+  if(path==='notifications/read'&&method==='POST'){
+   if(!uuid(body.id))
+    return reply(400,{error:'Nachrichten-ID ungültig'});
+
+   const updated=await q`
+    UPDATE kr60_notifications
+    SET read=true
+    WHERE id=${body.id}
+    AND user_id=${me.id}
+    RETURNING id
+   `;
+
+   return updated.length
+    ?reply(200,{ok:true})
+    :reply(404,{error:'Nachricht nicht gefunden'});
+  }
+  
+  // MANDANTENVERWALTUNG
+  if(path==='clients'||path.startsWith('clients/')){
+   if(!staff)return forbidden();
+
+   const parts=path.split('/');
+   const cid=parts[1];
+
+   // Alle berechtigten Mandanten anzeigen
+   if(path==='clients'&&method==='GET'){
+    const clients=await q`
+     SELECT *
+     FROM kr61_clients
+     WHERE ${lead} OR creator_id=${me.id}
+     ORDER BY name
+    `;
+    return reply(200,{clients});
+   }
+
+   // Neuen Mandanten anlegen
+   if(path==='clients'&&method==='POST'){
+    const name=clean(body.name,150);
+    const notes=clean(body.notes,6000);
+
+    if(!name)
+     return reply(400,{error:'Mandantenname fehlt'});
+
+    const created=await q`
+     INSERT INTO kr61_clients(name,notes,creator_id)
+     VALUES (${name},${notes},${me.id})
+     RETURNING id
+    `;
+
+    return reply(201,{
+     ok:true,
+     client_id:created[0].id
+    });
+   }
+
+   // Mandanten-ID überprüfen
+   if(!uuid(cid))
+    return reply(400,{error:'Mandanten-ID ungültig'});
+
+   const client=await q`
+    SELECT *
+    FROM kr61_clients
+    WHERE id=${cid}
+    AND (${lead} OR creator_id=${me.id})
+   `;
+
+   if(!client.length)
+    return reply(404,{error:'Mandant nicht gefunden'});
+
+   // Einzelnen Mandanten anzeigen
+   if(parts.length===2&&method==='GET'){
+    return reply(200,{client:client[0]});
+   }
+
+   // Mandantendaten bearbeiten
+   if(parts.length===2&&method==='PATCH'){
+    const name=clean(body.name,150);
+    const notes=clean(body.notes,6000);
+
+    if(!name||typeof body.active!=='boolean')
+     return reply(400,{error:'Angaben fehlen'});
+
+    await q`
+     UPDATE kr61_clients
+     SET name=${name},
+         notes=${notes},
+         active=${body.active}
+     WHERE id=${cid}
+    `;
+
+    return reply(200,{ok:true});
+   }
+
+   // Dateien eines Mandanten auflisten
+   if(parts[2]==='files'&&parts.length===3&&method==='GET'){
+    const files=await q`
+     SELECT id,filename,mime,created_at,
+            octet_length(content) AS size
+     FROM kr61_client_files
+     WHERE client_id=${cid}
+     ORDER BY created_at DESC
+    `;
+
+    return reply(200,{files});
+   }
+
+   // Datei hochladen
+   if(parts[2]==='files'&&parts.length===3&&method==='POST'){
+    const filename=clean(body.filename,180);
+    const mime=String(body.mime||'');
+    const data=String(body.data||'');
+
+    const allowed=[
+     'application/pdf',
+     'image/png',
+     'image/jpeg',
+     'text/plain',
+     'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    ];
+
+    if(!filename||!allowed.includes(mime))
+     return reply(400,{error:'Dateiname oder Dateityp ungültig'});
+
+    if(!data||data.length>2666668||
+       !/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data))
+     return reply(400,{error:'Ungültige Base64-Datei'});
+
+    const buffer=Buffer.from(data,'base64');
+
+    if(buffer.length>2000000)
+     return reply(413,{error:'Datei zu groß. Maximum 2 MB'});
+
+    const uploaded=await q`
+     INSERT INTO kr61_client_files(
+      client_id,filename,mime,content,uploader_id
+     )
+     VALUES (
+      ${cid},${filename},${mime},
+      decode(${data},'base64'),${me.id}
+     )
+     RETURNING id
+    `;
+
+    return reply(201,{
+     ok:true,
+     file_id:uploaded[0].id
+    });
+   }
+
+   // Datei herunterladen
+   if(parts[2]==='files'&&uuid(parts[3])&&
+      parts.length===4&&method==='GET'){
+
+    const files=await q`
+     SELECT filename,mime,encode(content,'base64') AS data
+     FROM kr61_client_files
+     WHERE client_id=${cid}
+     AND id=${parts[3]}
+    `;
+
+    return files.length
+     ?reply(200,files[0])
+     :reply(404,{error:'Datei nicht gefunden'});
+   }
+
+   // Datei löschen
+   if(parts[2]==='files'&&uuid(parts[3])&&
+      parts.length===4&&method==='DELETE'){
+
+    const deleted=await q`
+     DELETE FROM kr61_client_files
+     WHERE client_id=${cid}
+     AND id=${parts[3]}
+     RETURNING id
+    `;
+
+    return deleted.length
+     ?reply(200,{ok:true})
+     :reply(404,{error:'Datei nicht gefunden'});
+   }
+  }
+
+  // PROFIL ANZEIGEN
+  if(path==='profile'&&method==='GET'){
+   const profiles=await q`
+    SELECT display_name,bio
+    FROM kr60_profiles
+    WHERE user_id=${me.id}
+   `;
+
+   return reply(200,{
+    profile:profiles[0]||{
+     display_name:me.username,
+     bio:''
+    }
+   });
+  }
+
+  // PROFIL BEARBEITEN
+  if(path==='profile'&&method==='POST'){
+   const displayName=clean(body.display_name,100);
+   const bio=clean(body.bio,1000);
+
+   await q`
+    INSERT INTO kr60_profiles(user_id,display_name,bio)
+    VALUES (${me.id},${displayName},${bio})
+    ON CONFLICT(user_id)
+    DO UPDATE SET
+     display_name=EXCLUDED.display_name,
+     bio=EXCLUDED.bio
+   `;
+
+   return reply(200,{ok:true});
+  }
+
+  // KANZLEI-ANKÜNDIGUNGEN ANZEIGEN
+  if(path==='announcements'&&method==='GET'){
+   const announcements=await q`
+    SELECT a.id,a.title,a.body,a.created_at,
+           u.username AS author
+    FROM kr60_announcements a
+    LEFT JOIN kr_users u ON u.id=a.author_id
+    ORDER BY a.created_at DESC
+    LIMIT 100
+   `;
+
+   return reply(200,{announcements});
+  }
+
+  // KANZLEI-ANKÜNDIGUNG ERSTELLEN
+  if(path==='announcements'&&method==='POST'){
+   if(!lead)return forbidden();
+
+   const title=clean(body.title,150);
+   const content=clean(body.body,5000);
+
+   if(!title||!content)
+    return reply(400,{error:'Titel und Inhalt fehlen'});
+
+   await q`
+    INSERT INTO kr60_announcements(author_id,title,body)
+    VALUES (${me.id},${title},${content})
+   `;
+
+   return reply(201,{ok:true});
+  }
+
+  // FEEDBACK ABSENDEN
+  if(path==='feedback'&&method==='POST'){
+   const content=clean(body.body,3000);
+
+   if(content.length<5)
+    return reply(400,{error:'Feedback zu kurz'});
+
+   await q`
+    INSERT INTO kr60_feedback(user_id,body)
+    VALUES (${me.id},${content})
+   `;
+
+   return reply(201,{ok:true});
+  }
+
+  // FEEDBACK FÜR DIE LEITUNG
+  if(path==='feedback'&&method==='GET'){
+   if(!lead)return forbidden();
+
+   const feedback=await q`
+    SELECT f.*,u.username
+    FROM kr60_feedback f
+    JOIN kr_users u ON u.id=f.user_id
+    ORDER BY f.created_at DESC
+    LIMIT 200
+   `;
+
+   return reply(200,{feedback});
+  }
+
+  // UNBEKANNTE API-ROUTE
+  return reply(404,{
+   error:'API-Funktion nicht gefunden',
+   path
+  });
+
+ }catch(error){
+  console.error('Klarrecht v6 API:',error);
+
+  return reply(500,{
+   error:'Interner Serverfehler'
+  });
+ }
+};
